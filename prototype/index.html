@@ -1,0 +1,427 @@
+<!--
+  PROTOTYPE — THROWAWAY CODE. Do not ship.
+
+  Question: what should the OpenPins (self-hostable OSS Pinterest) web client look like,
+  using a rainbow theme instead of Pinterest red?
+
+  Three variants on this single page, switchable via ?variant= (A|B|C) or the
+  floating bottom bar / arrow keys:
+    A — Classic masonry grid (Pinterest-familiar, discovery-first)
+    B — Board-first sidebar (organization-first, self-hosted "library" feel)
+    C — Single-column social feed (community-first, comments & activity up front)
+
+  Run:  python3 -m http.server 8000   (from repo root)
+  Open: http://localhost:8000/prototype/?variant=A
+
+  All data is in-memory. Pin "images" are generated gradients — no network needed.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenPins — UI prototype</title>
+<style>
+  :root {
+    /* muted spectrum — rainbow as an accent, not a paint bucket */
+    --r1:#e8637c; --r2:#e89b5a; --r3:#d9b84a; --r4:#5cb87f;
+    --r5:#4fb3c9; --r6:#6a8be0; --r7:#a07bd6;
+    --rainbow: linear-gradient(90deg,var(--r1),var(--r2),var(--r3),var(--r4),var(--r5),var(--r6),var(--r7));
+    --grad-accent: linear-gradient(135deg,#6366f1,#a855f7,#ec4899);
+    --ink:#1c1f26; --muted:#6b7280; --bg:#f8f8fa; --card:#ffffff; --line:#e9e9ef;
+    --radius:16px;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+         background:var(--bg); color:var(--ink); }
+  button { font:inherit; cursor:pointer; border:none; background:none; }
+  #app { min-height:100vh; }
+
+  .logo { font-weight:800; font-size:22px; letter-spacing:-0.5px;
+          background:var(--rainbow); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .rainbow-bar { height:2px; background:var(--rainbow); opacity:.85; }
+  .btn-rainbow { background:var(--grad-accent); color:#fff; font-weight:600; border-radius:999px;
+                 padding:10px 18px; box-shadow:0 1px 4px rgba(99,102,241,.35);
+                 transition:filter .15s, box-shadow .15s; }
+  .btn-rainbow:hover { filter:brightness(1.06); box-shadow:0 3px 12px rgba(168,85,247,.4); }
+  .btn-ghost { background:#eef0f4; color:var(--ink); font-weight:600; border-radius:999px;
+               padding:10px 18px; }
+  .avatar { width:36px; height:36px; border-radius:50%; display:inline-flex; align-items:center;
+            justify-content:center; color:#fff; font-weight:700; font-size:14px; flex:none; }
+  .pin-img { width:100%; border-radius:var(--radius); display:block; }
+
+  /* ---------- Variant A: masonry (guided-search layout) ---------- */
+  .a-header { position:sticky; top:0; z-index:10; background:#fff; }
+  .a-header-inner { display:flex; align-items:center; gap:14px; padding:10px 16px; }
+  .a-mark { width:34px; height:34px; border-radius:50%; background:var(--grad-accent); flex:none;
+            display:flex; align-items:center; justify-content:center; color:#fff; font-weight:800;
+            font-size:17px; }
+  .a-search { flex:1; display:flex; align-items:center; gap:10px; background:#f1f1f3;
+              border-radius:999px; padding:12px 18px; font-size:15px; }
+  .a-search .q { color:var(--ink); font-weight:500; flex:1; }
+  .a-search .ic { color:var(--muted); flex:none; }
+  .a-icons { display:flex; align-items:center; gap:6px; }
+  .a-icons .ib { width:40px; height:40px; border-radius:50%; display:flex; align-items:center;
+                 justify-content:center; font-size:18px; color:#4b5563; }
+  .a-icons .ib:hover { background:#f1f1f3; }
+  .a-chips { display:flex; gap:8px; padding:6px 16px 12px; overflow-x:auto; scrollbar-width:none;
+             align-items:center; }
+  .a-chip { flex:none; display:flex; align-items:center; gap:9px; padding:5px 16px 5px 5px;
+            border-radius:14px; font-weight:600; font-size:14px; border:1px solid transparent;
+            transition:filter .15s; }
+  .a-chip:hover { filter:brightness(.96); }
+  .a-chip img { width:32px; height:32px; border-radius:9px; object-fit:cover; display:block; }
+  .a-chip.filter-btn { width:40px; height:42px; padding:0; justify-content:center; background:#f1f1f3;
+                       border-radius:12px; font-size:16px; }
+  .a-masonry { columns:6 210px; column-gap:14px; padding:6px 16px 130px; }
+  .a-pin { break-inside:avoid; margin-bottom:14px; position:relative; }
+  .a-pin .overlay { position:absolute; inset:0; border-radius:var(--radius); background:rgba(0,0,0,.35);
+                    opacity:0; transition:opacity .12s; display:flex; flex-direction:column;
+                    justify-content:space-between; padding:10px; }
+  .a-pin:hover .overlay { opacity:1; }
+  .a-pin .ov-top { display:flex; align-items:center; justify-content:space-between; }
+  .a-pin .board-pick { color:#fff; font-weight:700; font-size:13px; padding:6px 8px; border-radius:8px; }
+  .a-pin .board-pick:hover { background:rgba(255,255,255,.2); }
+  .a-pin .ov-bottom { display:flex; justify-content:flex-end; gap:8px; }
+  .a-pin .ov-ic { width:32px; height:32px; border-radius:50%; background:#fff; display:flex;
+                  align-items:center; justify-content:center; font-size:14px; }
+  .a-meta { display:flex; align-items:center; justify-content:space-between; gap:6px;
+            margin:6px 4px 0; }
+  .a-meta .t { font-weight:600; font-size:12px; line-height:1.3; color:var(--ink);
+               overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .a-meta .more { color:var(--muted); font-weight:800; flex:none; }
+
+  /* ---------- Variant B: board sidebar ---------- */
+  .b-shell { display:flex; min-height:100vh; }
+  .b-side { width:264px; flex:none; background:#151824; color:#e8eaf2; padding:20px 14px 120px;
+            position:sticky; top:0; height:100vh; overflow-y:auto; }
+  .b-side .logo { font-size:24px; display:block; margin:4px 10px 22px; }
+  .b-side h3 { font-size:11px; text-transform:uppercase; letter-spacing:.12em; color:#8a90a5;
+               margin:18px 10px 8px; }
+  .b-board { width:100%; display:flex; align-items:center; gap:10px; padding:10px; border-radius:10px;
+             color:#e8eaf2; text-align:left; font-size:14px; }
+  .b-board:hover { background:rgba(255,255,255,.07); }
+  .b-board.active { background:rgba(255,255,255,.12); font-weight:700; }
+  .b-dot { width:12px; height:12px; border-radius:4px; flex:none; }
+  .b-count { margin-left:auto; font-size:12px; color:#8a90a5; }
+  .b-main { flex:1; padding:28px 32px 120px; }
+  .b-bhead { display:flex; align-items:flex-end; gap:16px; border-bottom:1px solid var(--line);
+             padding-bottom:18px; margin-bottom:22px; }
+  .b-bhead h1 { font-size:30px; letter-spacing:-0.5px; }
+  .b-bhead .stats { color:var(--muted); font-size:14px; margin-top:6px; }
+  .b-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:18px; }
+  .b-card { background:var(--card); border:1px solid var(--line); border-radius:var(--radius);
+            overflow:hidden; transition:box-shadow .15s; }
+  .b-card:hover { box-shadow:0 6px 20px rgba(0,0,0,.10); }
+  .b-card .pin-img { border-radius:0; aspect-ratio:1/1; object-fit:cover; }
+  .b-card .body { padding:10px 12px 12px; }
+  .b-card .t { font-weight:600; font-size:14px; }
+  .b-card .u { font-size:12px; color:var(--muted); margin-top:2px; }
+
+  /* ---------- Variant C: feed ---------- */
+  .c-top { position:sticky; top:0; z-index:10; background:#fff; border-bottom:1px solid var(--line); }
+  .c-top-inner { max-width:1060px; margin:0 auto; display:flex; align-items:center; gap:18px; padding:12px 20px; }
+  .c-tabs { display:flex; gap:4px; margin-left:8px; }
+  .c-tab { padding:8px 14px; border-radius:999px; font-weight:600; font-size:14px; color:var(--muted); }
+  .c-tab.active { color:#fff; background:var(--ink); }
+  .c-wrap { max-width:1060px; margin:0 auto; display:flex; gap:28px; padding:24px 20px 140px; }
+  .c-feed { flex:1; min-width:0; display:flex; flex-direction:column; gap:22px; }
+  .c-post { background:var(--card); border:1px solid var(--line); border-radius:20px; overflow:hidden; }
+  .c-post .head { display:flex; align-items:center; gap:12px; padding:14px 16px; }
+  .c-post .head .n { font-weight:700; font-size:14px; }
+  .c-post .head .b { font-size:12px; color:var(--muted); }
+  .c-post .pin-img { border-radius:0; max-height:420px; object-fit:cover; }
+  .c-post .body { padding:14px 16px 16px; }
+  .c-post .t { font-weight:700; font-size:17px; }
+  .c-post .d { color:var(--muted); font-size:14px; margin-top:4px; }
+  .c-actions { display:flex; gap:8px; margin-top:12px; }
+  .c-act { display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600;
+           color:var(--ink); background:#f0f0f4; border-radius:999px; padding:8px 14px; }
+  .c-tags { display:flex; gap:6px; margin-top:12px; flex-wrap:wrap; }
+  .c-tag { font-size:12px; font-weight:600; border-radius:999px; padding:4px 10px; }
+  .c-rail { width:280px; flex:none; }
+  .c-rail .box { background:var(--card); border:1px solid var(--line); border-radius:20px;
+                 padding:18px; margin-bottom:18px; position:sticky; top:76px; }
+  .c-rail h3 { font-size:15px; margin-bottom:12px; }
+  .c-trend { display:flex; align-items:center; gap:10px; padding:8px 0; font-size:14px; }
+  .c-trend .rank { font-weight:800; width:20px; background:var(--rainbow);
+                   -webkit-background-clip:text; background-clip:text; color:transparent; }
+  @media (max-width:860px){ .c-rail{ display:none; } }
+
+  /* ---------- Floating switcher (not part of the design) ---------- */
+  .switcher { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); z-index:1000;
+              display:flex; align-items:center; gap:4px; background:#111; color:#fff;
+              border-radius:999px; padding:6px 8px; box-shadow:0 8px 30px rgba(0,0,0,.35);
+              font-size:13px; }
+  .switcher button { color:#fff; width:34px; height:34px; border-radius:50%; font-size:16px; }
+  .switcher button:hover { background:rgba(255,255,255,.15); }
+  .switcher .label { padding:0 10px; min-width:190px; text-align:center; font-weight:600; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<script>
+/* ---------------- in-memory data (no persistence — prototype rule) ---------------- */
+const HUES = [0, 28, 48, 145, 190, 228, 268]; // the rainbow scale, replacing Pinterest red
+const CATEGORIES = ["Recipes","Travel","DIY & Crafts","Home Decor","Photography","Gardening","Tech"];
+const BOARDS = CATEGORIES.map((name,i)=>({ id:i, name, hue:HUES[i] }));
+const USERS = ["mika","jorin","ada.dev","selfhost_sam","pixelfox","terra","nomad_kit","brew_crew"];
+
+function mulberry(seed){ return ()=>{ seed|=0; seed=seed+0x6D2B79F5|0;
+  let t=Math.imul(seed^seed>>>15,1|seed); t=t+Math.imul(t^t>>>7,61|t)^t;
+  return ((t^t>>>14)>>>0)/4294967296; }; }
+const rnd = mulberry(42);
+
+const TITLES = ["Cozy weekend project","Minimal setup, maximal joy","Sunset over the fjord",
+  "Sourdough, third attempt","Balcony garden ideas","Cable management done right",
+  "Tiny home office nook","One-pot dinner win","Trail views worth the climb","Upcycled shelf build",
+  "Macro morning dew","Reading corner glow-up","Homelab rack tour","Street food map",
+  "Hand-thrown ceramics","Wildflower field notes"];
+
+const PINS = Array.from({length:36},(_,i)=>{
+  const board = BOARDS[i % BOARDS.length];
+  return {
+    id:i,
+    title: TITLES[i % TITLES.length],
+    user: USERS[i % USERS.length],
+    board,
+    saves: Math.floor(rnd()*900)+12,
+    comments: Math.floor(rnd()*40),
+    h: 160 + Math.floor(rnd()*220),          // fake image height for masonry
+    hueA: board.hue, hueB: (board.hue + 45) % 360,
+  };
+});
+
+/* fake pin image: an SVG data-URI so the prototype needs no network.
+   Two moods, mixed through the grid like a real feed:
+   - "neon" (2 of 3): near-black base with vivid glow blobs — neon-city-photo vibe
+   - "soft"  (1 of 3): quiet pastel gradient for contrast */
+function pinImg(p, ratio){
+  const w = 600, h = ratio ? Math.round(600*ratio) : Math.round(p.h*2.4);
+  const gx = [0.22,0.75,0.5,0.82,0.3][p.id%5], gy = [0.3,0.22,0.68,0.75,0.5][p.id%5];
+  let body;
+  if (p.id % 3 !== 0){
+    body = `
+    <defs>
+      <radialGradient id="g1"><stop offset="0" stop-color="hsl(${p.hueA} 95% 62%)" stop-opacity=".95"/>
+        <stop offset="1" stop-color="hsl(${p.hueA} 95% 62%)" stop-opacity="0"/></radialGradient>
+      <radialGradient id="g2"><stop offset="0" stop-color="hsl(${p.hueB} 90% 58%)" stop-opacity=".75"/>
+        <stop offset="1" stop-color="hsl(${p.hueB} 90% 58%)" stop-opacity="0"/></radialGradient>
+    </defs>
+    <rect width="100%" height="100%" fill="hsl(${p.hueA} 35% 9%)"/>
+    <circle cx="${gx*w}" cy="${gy*h}" r="${h*0.55}" fill="url(#g1)"/>
+    <circle cx="${(1-gx)*w}" cy="${(1-gy)*h}" r="${h*0.6}" fill="url(#g2)"/>
+    <rect x="${gx*w-70}" y="${gy*h-3}" width="140" height="6" rx="3"
+          fill="hsl(${p.hueA} 100% 85%)" opacity=".9"/>`;
+  } else {
+    body = `
+    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="hsl(${p.hueA} 38% 80%)"/>
+      <stop offset="1" stop-color="hsl(${p.hueB} 32% 64%)"/>
+    </linearGradient></defs>
+    <rect width="100%" height="100%" fill="url(#g)"/>
+    <circle cx="${(1-gx)*w}" cy="${gy*h}" r="${h*0.22}" fill="rgba(255,255,255,.35)"/>`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${body}</svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+const avatar = u => `<span class="avatar" style="background:hsl(${(u.length*47)%360} 30% 46%)">${u[0].toUpperCase()}</span>`;
+/* tinted pastel pill: colored text on a faint wash of the same hue */
+const tint = h => `background:hsl(${h} 55% 95%); color:hsl(${h} 45% 32%); border-color:hsl(${h} 40% 86%)`;
+const esc = s => s.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+
+/* ---------------- Variant A — classic masonry grid ---------------- */
+function VariantA(){
+  /* tiny gradient swatch as the chip thumbnail, like Pinterest's guided-search chips */
+  const chipThumb = i => pinImg(PINS[i], 1);
+  return `
+  <div class="rainbow-bar"></div>
+  <header class="a-header">
+    <div class="a-header-inner">
+      <span class="a-mark">P</span>
+      <div class="a-search">
+        <span class="ic">🔍</span><span class="q">neon city wedding</span>
+        <span class="ic">✕</span><span class="ic">📷</span>
+      </div>
+      <div class="a-icons">
+        <button class="ib" title="Notifications">🔔</button>
+        <button class="ib" title="Messages">💬</button>
+        ${avatar("thuc")}
+      </div>
+    </div>
+    <nav class="a-chips">
+      <button class="a-chip filter-btn" title="Filters">⚙︎</button>
+      ${CATEGORIES.map((c,i)=>`
+        <button class="a-chip" style="${tint(HUES[i])}">
+          <img src="${chipThumb(i)}" alt="">${c}
+        </button>`).join("")}
+    </nav>
+  </header>
+  <main class="a-masonry">
+    ${PINS.map((p,i)=>`
+      <article class="a-pin">
+        <img class="pin-img" src="${pinImg(p)}" alt="">
+        <div class="overlay">
+          <div class="ov-top">
+            <button class="board-pick">${esc(p.board.name)} ⌄</button>
+            <button class="btn-rainbow" style="padding:9px 16px;font-size:14px">Save</button>
+          </div>
+          <div class="ov-bottom">
+            <button class="ov-ic" title="Share">↗</button>
+            <button class="ov-ic" title="More">⋯</button>
+          </div>
+        </div>
+        ${i % 3 === 0 ? `<div class="a-meta"><span class="t">${esc(p.title)}</span><span class="more">⋯</span></div>` : ""}
+      </article>`).join("")}
+  </main>`;
+}
+
+/* ---------------- Variant B — board-first sidebar ---------------- */
+let bActiveBoard = 0;
+function VariantB(){
+  const board = BOARDS[bActiveBoard];
+  const pins = PINS.filter(p=>p.board.id===board.id);
+  return `
+  <div class="b-shell">
+    <aside class="b-side">
+      <span class="logo">OpenPins</span>
+      <h3>Your boards</h3>
+      ${BOARDS.map(b=>`
+        <button class="b-board ${b.id===bActiveBoard?"active":""}" data-board="${b.id}">
+          <span class="b-dot" style="background:hsl(${b.hue} 45% 62%)"></span>
+          ${esc(b.name)}
+          <span class="b-count">${PINS.filter(p=>p.board.id===b.id).length}</span>
+        </button>`).join("")}
+      <h3>Instance</h3>
+      <button class="b-board">⚙️ Admin</button>
+      <button class="b-board">👥 Members</button>
+      <button class="b-board">📦 Import from Pinterest</button>
+    </aside>
+    <main class="b-main">
+      <div class="b-bhead">
+        <div>
+          <h1><span style="display:inline-block;width:16px;height:16px;border-radius:5px;background:hsl(${board.hue} 45% 62%)"></span>
+              ${esc(board.name)}</h1>
+          <div class="stats">${pins.length} pins · 3 collaborators · updated today</div>
+        </div>
+        <button class="btn-rainbow" style="margin-left:auto">+ Add pin</button>
+      </div>
+      <div class="b-grid">
+        ${pins.map(p=>`
+          <article class="b-card">
+            <img class="pin-img" src="${pinImg(p,1)}" alt="">
+            <div class="body">
+              <div class="t">${esc(p.title)}</div>
+              <div class="u">@${p.user} · ${p.saves} saves</div>
+            </div>
+          </article>`).join("")}
+      </div>
+    </main>
+  </div>`;
+}
+
+/* ---------------- Variant C — single-column social feed ---------------- */
+function VariantC(){
+  return `
+  <div class="rainbow-bar"></div>
+  <header class="c-top">
+    <div class="c-top-inner">
+      <span class="logo">OpenPins</span>
+      <nav class="c-tabs">
+        <button class="c-tab active">Following</button>
+        <button class="c-tab">Discover</button>
+        <button class="c-tab">Local instance</button>
+      </nav>
+      <button class="btn-rainbow" style="margin-left:auto">+ Pin</button>
+      ${avatar("thuc")}
+    </div>
+  </header>
+  <div class="c-wrap">
+    <main class="c-feed">
+      ${PINS.slice(0,14).map(p=>`
+        <article class="c-post">
+          <div class="head">
+            ${avatar(p.user)}
+            <div><div class="n">@${p.user}</div><div class="b">pinned to <b>${esc(p.board.name)}</b> · 2h</div></div>
+            <button class="btn-rainbow" style="margin-left:auto;padding:8px 14px;font-size:13px">Save</button>
+          </div>
+          <img class="pin-img" src="${pinImg(p,0.62)}" alt="">
+          <div class="body">
+            <div class="t">${esc(p.title)}</div>
+            <div class="d">A little something from this weekend — full notes and source on the pin page.</div>
+            <div class="c-tags">
+              <span class="c-tag" style="${tint(p.hueA)}; border:1px solid">#${p.board.name.split(" ")[0].toLowerCase()}</span>
+              <span class="c-tag" style="${tint(p.hueB)}; border:1px solid">#selfhosted</span>
+            </div>
+            <div class="c-actions">
+              <span class="c-act">❤️ ${p.saves}</span>
+              <span class="c-act">💬 ${p.comments}</span>
+              <span class="c-act">↗ Share</span>
+            </div>
+          </div>
+        </article>`).join("")}
+    </main>
+    <aside class="c-rail">
+      <div class="box">
+        <h3>Trending on this instance</h3>
+        ${CATEGORIES.slice(0,5).map((c,i)=>`
+          <div class="c-trend"><span class="rank">${i+1}</span> ${c}
+            <span style="margin-left:auto;color:var(--muted);font-size:12px">${120-i*17} pins</span></div>`).join("")}
+        <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)">
+          OpenPins v0.1 · self-hosted at pins.example.dev
+        </div>
+      </div>
+    </aside>
+  </div>`;
+}
+
+/* ---------------- switcher + routing (?variant=) ---------------- */
+const VARIANTS = {
+  A: { name:"Masonry grid",       render:VariantA },
+  B: { name:"Board-first sidebar", render:VariantB },
+  C: { name:"Social feed",         render:VariantC },
+};
+const KEYS = Object.keys(VARIANTS);
+
+function currentVariant(){
+  const v = new URLSearchParams(location.search).get("variant");
+  return KEYS.includes(v) ? v : "A";
+}
+function setVariant(v){
+  const url = new URL(location.href);
+  url.searchParams.set("variant", v);
+  try { history.replaceState(null,"",url); } catch(e){ /* file:// fallback */ }
+  render();
+}
+function cycle(dir){
+  const i = KEYS.indexOf(currentVariant());
+  setVariant(KEYS[(i + dir + KEYS.length) % KEYS.length]);
+}
+
+function render(){
+  const v = currentVariant();
+  document.getElementById("app").innerHTML = VARIANTS[v].render() + `
+    <div class="switcher">
+      <button id="sw-prev" title="Previous (←)">←</button>
+      <span class="label">${v} — ${VARIANTS[v].name}</span>
+      <button id="sw-next" title="Next (→)">→</button>
+    </div>`;
+  document.getElementById("sw-prev").onclick = ()=>cycle(-1);
+  document.getElementById("sw-next").onclick = ()=>cycle(1);
+  document.querySelectorAll("[data-board]").forEach(el=>{
+    el.onclick = ()=>{ bActiveBoard = +el.dataset.board; render(); };
+  });
+}
+
+document.addEventListener("keydown", e=>{
+  const t = e.target;
+  if (t.matches?.("input, textarea, [contenteditable]")) return;
+  if (e.key==="ArrowLeft") cycle(-1);
+  if (e.key==="ArrowRight") cycle(1);
+});
+
+render();
+</script>
+</body>
+</html>
